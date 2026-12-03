@@ -1,0 +1,46 @@
+import { Router } from 'express';
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import YAML from 'yaml';
+
+const router = Router();
+
+const candidates = [
+  new URL('../../openapi.yaml', import.meta.url),
+  new URL('../../../docs/openapi.yaml', import.meta.url),
+].map((url) => fileURLToPath(url));
+
+const specPath = candidates.find((path) => existsSync(path));
+const spec = specPath ? YAML.parse(readFileSync(specPath, 'utf8')) : null;
+
+router.get('/openapi.json', (req, res) => {
+  if (!spec) {
+    return res.status(404).json({
+      error: { code: 'NOT_FOUND', message: 'File openapi.yaml tidak ditemukan.' },
+    });
+  }
+  // server pertama selalu alamat backend yang sedang dibuka
+  res.json({ ...spec, servers: [{ url: '/api/v1', description: 'Server ini' }, ...(spec.servers || [])] });
+});
+
+// Swagger UI dari CDN, karena express.static tidak jalan di Vercel
+router.get('/docs', (req, res) => {
+  res.type('html').send(`<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>API Stok per Ukuran</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css">
+</head>
+<body>
+  <div id="swagger"></div>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+  <script>
+    SwaggerUIBundle({ url: 'openapi.json', dom_id: '#swagger' });
+  </script>
+</body>
+</html>`);
+});
+
+export default router;

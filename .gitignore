@@ -1,0 +1,21 @@
+node_modules/
+dist/
+build/
+.vercel/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+Thumbs.db
+__pycache__/
+.venv/
+.ipynb_checkpoints/
+
+# data UMKM
+*.xlsx
+*.xls
+*.csv
+
+# salinan docs/openapi.yaml untuk deploy
+backend/openapi.yaml

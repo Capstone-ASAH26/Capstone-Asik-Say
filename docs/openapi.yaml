@@ -1,0 +1,955 @@
+openapi: 3.1.0
+info:
+  title: API Stok per Ukuran, Capstone A26-CS231
+  version: 0.2.0-draft
+  description: |
+    Draf kontrak REST API backend Express. Status: draf 27 Nov 2026, disahkan paling lambat 29 Nov.
+
+    Sudah jalan di backend per 27 Nov: Auth, Pengguna, Master, Produk, Stok, dan `/health`.
+    Belum dibuat: Stock Opname, Dashboard, Pesan Ulang, Draf Pesan, dan `/ai/status`.
+
+    Semua endpoint di bawah `/api/v1`. Selain `/auth/login`, `/health`, dan `/ai/status`, request wajib membawa header `Authorization: Bearer <token>`.
+
+    Format sukses: `{ "data": ..., "meta": ... }`. `meta` hanya ada di daftar yang memakai halaman.
+    Format gagal: `{ "error": { "code": "...", "message": "...", "details": [...] } }`. `message` siap ditampilkan ke pengguna dalam Bahasa Indonesia.
+
+    Waktu dikirim dalam ISO 8601 UTC, frontend menampilkan dalam WIB. ID berupa angka bulat.
+servers:
+  - url: https://{backend}.vercel.app/api/v1
+    variables:
+      backend:
+        default: nama-project-backend
+  - url: http://localhost:3000/api/v1
+tags:
+  - name: Auth
+  - name: Pengguna
+  - name: Master
+  - name: Produk
+  - name: Stok
+  - name: Stock Opname
+  - name: Dashboard
+  - name: Pesan Ulang
+  - name: Draf Pesan
+  - name: Sistem
+
+security:
+  - bearerAuth: []
+
+paths:
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Masuk dengan username dan password
+      description: Setelah 10 kali gagal dalam 15 menit dari IP yang sama, login ditolak dulu. Token berlaku 7 hari.
+      x-access: public
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, example: owner }
+                password: { type: string, example: rahasia123 }
+      responses:
+        '200':
+          description: Berhasil masuk
+          content:
+            application/json:
+              example:
+                data:
+                  token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+                  expires_at: '2026-12-01T03:00:00Z'
+                  user: { id: 1, username: owner, full_name: Pemilik Toko, role: owner }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401':
+          description: Username atau password salah
+          content:
+            application/json:
+              example:
+                error: { code: INVALID_CREDENTIALS, message: Username atau password salah. }
+        '429': { $ref: '#/components/responses/RateLimited' }
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Data pengguna yang sedang masuk
+      x-access: owner, staff
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data: { id: 1, username: owner, full_name: Pemilik Toko, role: owner }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /users:
+    get:
+      tags: [Pengguna]
+      summary: Daftar akun
+      x-access: owner
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data:
+                  - { id: 1, username: owner, full_name: Pemilik Toko, role: owner, is_active: true }
+                  - { id: 2, username: karyawan1, full_name: Karyawan Satu, role: staff, is_active: true }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Pengguna]
+      summary: Buat akun karyawan
+      x-access: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, full_name, password, role]
+              properties:
+                username: { type: string, pattern: '^[a-z0-9_.]{3,30}$', example: karyawan1 }
+                full_name: { type: string, maxLength: 60, example: Karyawan Satu }
+                password: { type: string, minLength: 8, example: karyawan123 }
+                role: { type: string, enum: [owner, staff], example: staff }
+      responses:
+        '201':
+          description: Akun dibuat
+          content:
+            application/json:
+              example:
+                data: { id: 2, username: karyawan1, full_name: Karyawan Satu, role: staff, is_active: true }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '409':
+          description: Username sudah dipakai
+          content:
+            application/json:
+              example:
+                error: { code: CONFLICT, message: Username sudah dipakai. }
+
+  /users/{id}:
+    patch:
+      tags: [Pengguna]
+      summary: Ubah nama, peran, password, atau nonaktifkan akun
+      description: Owner tidak bisa menonaktifkan atau mengubah peran akunnya sendiri, hasilnya 409 CONFLICT.
+      x-access: owner
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                full_name: { type: string }
+                password: { type: string, minLength: 8 }
+                role: { type: string, enum: [owner, staff] }
+                is_active: { type: boolean }
+            example: { is_active: false }
+      responses:
+        '200':
+          description: Akun diubah
+          content:
+            application/json:
+              example:
+                data: { id: 2, username: karyawan1, full_name: Karyawan Satu, role: staff, is_active: false }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /categories:
+    get:
+      tags: [Master]
+      summary: Daftar kategori produk
+      description: Kode kategori sama dengan kode yang dipakai model. has_forecast true berarti kategori punya data rekap untuk perkiraan.
+      x-access: owner, staff
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data:
+                  - { id: 1, code: kemeja_katun, name: Kemeja Katun, has_forecast: true }
+                  - { id: 10, code: daster, name: Daster, has_forecast: false }
+
+  /suppliers:
+    get:
+      tags: [Master]
+      summary: Daftar supplier
+      x-access: owner, staff
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data:
+                  - { id: 3, name: Supplier A, phone: null, notes: Kain katun, is_active: true }
+    post:
+      tags: [Master]
+      summary: Tambah supplier
+      x-access: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 80 }
+                phone: { type: [string, 'null'], pattern: '^\+?[0-9]{8,15}$' }
+                notes: { type: [string, 'null'] }
+            example: { name: Supplier A, notes: Kain katun }
+      responses:
+        '201':
+          description: Supplier dibuat
+          content:
+            application/json:
+              example:
+                data: { id: 3, name: Supplier A, phone: null, notes: Kain katun, is_active: true }
+        '400': { $ref: '#/components/responses/ValidationError' }
+
+  /suppliers/{id}:
+    patch:
+      tags: [Master]
+      summary: Ubah atau nonaktifkan supplier
+      description: Supplier yang dinonaktifkan tidak muncul lagi di daftar.
+      x-access: owner
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 80 }
+                phone: { type: [string, 'null'] }
+                notes: { type: [string, 'null'] }
+                is_active: { type: boolean }
+            example: { notes: Kain katun dan furing }
+      responses:
+        '200':
+          description: Supplier diubah
+          content:
+            application/json:
+              example:
+                data: { id: 3, name: Supplier A, phone: null, notes: Kain katun dan furing, is_active: true }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /products:
+    get:
+      tags: [Produk]
+      summary: Cari produk dan lihat stok tiap ukuran
+      description: Endpoint utama cek stok. Satu panggilan sudah membawa stok semua ukuran. Pencarian cocok sebagian, tidak peka huruf besar kecil, dan mencari di nama produk dan nama kategori. Status tiap ukuran, out kalau stok 0, low kalau stok di bawah batas minimum, safe kalau stok sama dengan atau di atas batas minimum. Status produk mengikuti ukuran yang paling parah.
+      x-access: owner, staff
+      parameters:
+        - { name: q, in: query, schema: { type: string }, example: parang }
+        - { name: category_id, in: query, schema: { type: integer } }
+        - { name: source, in: query, description: Untuk filter Produksi Sendiri atau Ambil dari Supplier di katalog, schema: { type: string, enum: [own_production, supplier] } }
+        - name: stock_status
+          in: query
+          description: out = habis, low = hampir habis, safe = aman. Produk ikut kalau minimal satu ukuran berstatus itu.
+          schema: { type: string, enum: [out, low, safe] }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data:
+                  - &product
+                    id: 12
+                    name: Kemeja Katun Parang Biru
+                    category: { id: 1, code: kemeja_katun, name: Kemeja Katun }
+                    source: supplier
+                    supplier: { id: 3, name: Supplier A }
+                    lead_time_days: 7
+                    photo_url: null
+                    notes: null
+                    total_stock: 5
+                    stock_status: out
+                    variants:
+                      - { id: 41, size_label: M, stock: 4, min_stock: 2, status: safe, location: Toko depan }
+                      - { id: 42, size_label: XL, stock: 1, min_stock: 2, status: low, location: Toko belakang }
+                      - { id: 43, size_label: XXL, stock: 0, min_stock: 2, status: out, location: null }
+                    updated_at: '2026-11-24T03:15:00Z'
+                meta: { page: 1, limit: 20, total: 1 }
+    post:
+      tags: [Produk]
+      summary: Tambah produk beserta ukuran dan stok awal
+      description: Produk, ukuran, dan catatan stok awal dibuat dalam satu transaksi. Ukuran dengan stok awal 0 tetap dibuat tanpa catatan stok awal.
+      x-access: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProductCreate' }
+            example:
+              category_id: 1
+              name: Kemeja Katun Parang Biru
+              source: supplier
+              supplier_id: 3
+              lead_time_days: 7
+              variants:
+                - { size_label: M, initial_stock: 4, min_stock: 2, location: Toko depan }
+                - { size_label: XL, initial_stock: 1, location: Toko belakang }
+                - { size_label: XXL, initial_stock: 0 }
+      responses:
+        '201':
+          description: Produk dibuat
+          content:
+            application/json:
+              example:
+                data: *product
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '409':
+          description: Nama produk sudah ada
+          content:
+            application/json:
+              example:
+                error: { code: CONFLICT, message: Produk dengan nama ini sudah ada. }
+
+  /products/{id}:
+    get:
+      tags: [Produk]
+      summary: Detail produk, stok tiap ukuran, dan 5 catatan stok terakhir
+      x-access: owner, staff
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data:
+                  id: 12
+                  name: Kemeja Katun Parang Biru
+                  category: { id: 1, code: kemeja_katun, name: Kemeja Katun }
+                  source: supplier
+                  supplier: { id: 3, name: Supplier A }
+                  lead_time_days: 7
+                  photo_url: null
+                  notes: null
+                  total_stock: 5
+                  stock_status: out
+                  variants:
+                    - { id: 41, size_label: M, stock: 4, min_stock: 2, status: safe, location: Toko depan }
+                    - { id: 42, size_label: XL, stock: 1, min_stock: 2, status: low, location: Toko belakang }
+                    - { id: 43, size_label: XXL, stock: 0, min_stock: 2, status: out, location: null }
+                  recent_movements:
+                    - { id: 901, variant_id: 42, size_label: XL, type: out, reason: sold_store, quantity_change: -1, stock_after: 1, created_by: Karyawan Satu, created_at: '2026-11-24T03:15:00Z' }
+                  updated_at: '2026-11-24T03:15:00Z'
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [Produk]
+      summary: Ubah data produk
+      description: Stok tidak bisa diubah di sini, hanya lewat catatan stok.
+      x-access: owner
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        content:
+          application/json:
+            example: { lead_time_days: 10, notes: Produksi ulang sekitar 10 hari }
+      responses:
+        '200':
+          description: Produk diubah, isi sama dengan GET detail
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Produk]
+      summary: Nonaktifkan produk
+      description: Hanya bisa kalau stok semua ukuran 0. Riwayat stok tetap tersimpan.
+      x-access: owner
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '204': { description: Produk dinonaktifkan }
+        '409':
+          description: Masih ada stok
+          content:
+            application/json:
+              example:
+                error: { code: HAS_STOCK, message: Produk masih punya stok. Kosongkan dulu lewat catatan stok atau stock opname. }
+
+  /products/{id}/variants:
+    post:
+      tags: [Produk]
+      summary: Tambah ukuran baru ke produk
+      x-access: owner
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VariantCreate' }
+            example: { size_label: 3XL, initial_stock: 2, min_stock: 1 }
+      responses:
+        '201':
+          description: Ukuran dibuat
+          content:
+            application/json:
+              example:
+                data: { id: 44, size_label: 3XL, stock: 2, min_stock: 1, status: safe, location: null }
+        '409':
+          description: Ukuran sudah ada di produk ini
+          content:
+            application/json:
+              example:
+                error: { code: CONFLICT, message: Ukuran 3XL sudah ada di produk ini. }
+
+  /variants/{id}:
+    patch:
+      tags: [Produk]
+      summary: Ubah batas minimum, lokasi, atau urutan ukuran
+      x-access: owner
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                min_stock: { type: integer, minimum: 0 }
+                location: { type: [string, 'null'], maxLength: 60 }
+                sort_order: { type: integer }
+            example: { min_stock: 3, location: Toko belakang rak 2 }
+      responses:
+        '200':
+          description: Ukuran diubah
+          content:
+            application/json:
+              example:
+                data: { id: 42, size_label: XL, stock: 1, min_stock: 3, status: low, location: Toko belakang rak 2 }
+    delete:
+      tags: [Produk]
+      summary: Nonaktifkan ukuran
+      description: Hanya bisa kalau stok ukuran itu 0.
+      x-access: owner
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      responses:
+        '204': { description: Ukuran dinonaktifkan }
+        '409': { description: 'Masih ada stok, code HAS_STOCK' }
+
+  /stock-movements:
+    post:
+      tags: [Stok]
+      summary: Catat barang masuk atau keluar, bisa banyak ukuran sekaligus
+      description: |
+        Semua item dalam satu request disimpan bersama atau gagal bersama. Kalau satu ukuran stoknya kurang, tidak ada yang tersimpan dan `details` menyebut ukuran mana yang kurang.
+        Alasan masuk: from_supplier, from_production, customer_return, other_in.
+        Alasan keluar: sold_store, sold_tiktok, sold_order, damaged, other_out.
+        Supaya tombol simpan yang tertekan dua kali tidak tercatat dua kali, frontend boleh mengirim `batch_id` berupa UUID yang dibuat sekali per form. Kiriman kedua dengan `batch_id` yang sama tidak disimpan lagi dan dibalas 200 dengan isi yang sama.
+      x-access: owner, staff
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MovementCreate' }
+            example:
+              direction: out
+              reason: sold_store
+              note: null
+              batch_id: 6f1c2a8e-4b1d-4a57-9c1e-2d8e5f0b7a11
+              items:
+                - { variant_id: 41, quantity: 2 }
+                - { variant_id: 42, quantity: 1 }
+      responses:
+        '201':
+          description: Tersimpan, stok terbaru tiap ukuran dikembalikan
+          content:
+            application/json:
+              example:
+                data:
+                  batch_id: 6f1c2a8e-4b1d-4a57-9c1e-2d8e5f0b7a11
+                  movements:
+                    - { id: 902, variant_id: 41, size_label: M, product_name: Kemeja Katun Parang Biru, quantity_change: -3, stock_before: 4, stock_after: 1, status: low }
+                    - { id: 903, variant_id: 42, size_label: XL, product_name: Kemeja Katun Parang Biru, quantity_change: -1, stock_before: 1, stock_after: 0, status: out }
+        '200': { description: 'Kiriman dengan batch_id ini sudah pernah tersimpan, isi sama dengan 201' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '409':
+          description: Stok tidak cukup
+          content:
+            application/json:
+              example:
+                error:
+                  code: INSUFFICIENT_STOCK
+                  message: Stok tidak cukup untuk 1 ukuran. Tidak ada yang disimpan.
+                  details:
+                    - { variant_id: 42, size_label: XL, product_name: Kemeja Katun Parang Biru, requested: 3, available: 1 }
+    get:
+      tags: [Stok]
+      summary: Riwayat catatan stok
+      x-access: owner, staff
+      parameters:
+        - { name: product_id, in: query, schema: { type: integer } }
+        - { name: variant_id, in: query, schema: { type: integer } }
+        - { name: type, in: query, schema: { type: string, enum: [initial, in, out, opname, reversal] } }
+        - { name: from, in: query, description: Tanggal dihitung dalam WIB, schema: { type: string, format: date }, example: '2026-11-01' }
+        - { name: to, in: query, schema: { type: string, format: date }, example: '2026-11-30' }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: OK, urut dari yang terbaru
+          content:
+            application/json:
+              example:
+                data:
+                  - { id: 903, batch_id: 6f1c2a8e-4b1d-4a57-9c1e-2d8e5f0b7a11, variant_id: 42, size_label: XL, product_id: 12, product_name: Kemeja Katun Parang Biru, type: out, reason: sold_store, quantity_change: -1, stock_before: 1, stock_after: 0, note: null, reversed: false, created_by: Karyawan Satu, created_at: '2026-11-24T03:20:00Z' }
+                meta: { page: 1, limit: 20, total: 1 }
+
+  /stock-movements/{id}/reverse:
+    post:
+      tags: [Stok]
+      summary: Batalkan catatan yang salah input
+      description: Membuat catatan pembalik, catatan lama tidak dihapus. Satu catatan hanya bisa dibatalkan sekali. Catatan stok awal, stock opname, dan pembalik tidak bisa dibatalkan.
+      x-access: owner
+      parameters: [ { $ref: '#/components/parameters/Id' } ]
+      requestBody:
+        content:
+          application/json:
+            example: { note: Salah pilih ukuran }
+      responses:
+        '201':
+          description: Catatan pembalik dibuat
+          content:
+            application/json:
+              example:
+                data: { id: 904, reverses_id: 903, variant_id: 42, type: reversal, reason: input_error, quantity_change: 1, stock_before: 0, stock_after: 1 }
+        '409':
+          description: Sudah pernah dibatalkan, jenis catatan tidak bisa dibatalkan, atau stok jadi minus
+          content:
+            application/json:
+              example:
+                error: { code: NOT_REVERSIBLE, message: Catatan ini sudah pernah dibatalkan. }
+
+  /stock-opnames:
+    post:
+      tags: [Stock Opname]
+      summary: Simpan hasil hitung fisik
+      description: Untuk tiap ukuran yang hasil hitungnya beda dari stok di aplikasi, dibuat catatan penyesuaian. Ukuran yang sama tidak dibuatkan catatan.
+      x-access: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                note: { type: [string, 'null'], maxLength: 200 }
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 200
+                  items:
+                    type: object
+                    required: [variant_id, counted_stock]
+                    properties:
+                      variant_id: { type: integer }
+                      counted_stock: { type: integer, minimum: 0 }
+            example:
+              note: Hitung rak kemeja
+              items:
+                - { variant_id: 41, counted_stock: 2 }
+                - { variant_id: 42, counted_stock: 2 }
+      responses:
+        '201':
+          description: Stock opname tersimpan
+          content:
+            application/json:
+              example:
+                data:
+                  id: 5
+                  item_count: 2
+                  diff_count: 1
+                  adjustments:
+                    - { variant_id: 42, size_label: XL, product_name: Kemeja Katun Parang Biru, stock_before: 1, counted_stock: 2, quantity_change: 1 }
+                  created_at: '2026-11-24T05:00:00Z'
+    get:
+      tags: [Stock Opname]
+      summary: Riwayat stock opname
+      x-access: owner
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data:
+                  - { id: 5, note: Hitung rak kemeja, item_count: 2, diff_count: 1, created_by: Pemilik Toko, created_at: '2026-11-24T05:00:00Z' }
+                meta: { page: 1, limit: 20, total: 1 }
+
+  /dashboard/summary:
+    get:
+      tags: [Dashboard]
+      summary: Ringkasan stok untuk halaman utama
+      x-access: owner, staff
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data:
+                  product_count: 48
+                  variant_count: 230
+                  total_units: 1215
+                  out_of_stock_count: 6
+                  low_stock_count: 14
+                  today: { units_in: 30, units_out: 12 }
+                  units_sold_last_30_days: 410
+                  last_movement_at: '2026-11-24T03:20:00Z'
+
+  /dashboard/low-stock:
+    get:
+      tags: [Dashboard]
+      summary: Ukuran yang habis atau hampir habis
+      description: Urut dari habis, lalu sisa stok paling sedikit dibanding batas minimum.
+      x-access: owner, staff
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data:
+                  - { variant_id: 43, product_id: 12, product_name: Kemeja Katun Parang Biru, size_label: XXL, stock: 0, min_stock: 2, status: out, location: null }
+                  - { variant_id: 42, product_id: 12, product_name: Kemeja Katun Parang Biru, size_label: XL, stock: 1, min_stock: 2, status: low, location: Toko belakang }
+
+  /dashboard/sales:
+    get:
+      tags: [Dashboard]
+      summary: Jumlah terjual per kategori per bulan dari catatan aplikasi
+      description: Bahan grafik dashboard dan data tambahan untuk tim Data Science. Hanya menghitung catatan keluar dengan alasan sold_store, sold_tiktok, sold_order, dikurangi pembatalannya.
+      x-access: owner
+      parameters:
+        - { name: months, in: query, schema: { type: integer, default: 6, minimum: 1, maximum: 24 } }
+        - { name: category_id, in: query, schema: { type: integer } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data:
+                  - { month: '2026-11', category_code: kemeja_katun, category_name: Kemeja Katun, units_sold: 86, by_size: { M: 20, L: 18, XL: 27, XXL: 21 } }
+
+  /reorder-suggestions:
+    get:
+      tags: [Pesan Ulang]
+      summary: Saran pesan ulang per ukuran
+      description: |
+        Dihitung di backend dari stok, batas minimum, lead time, rata rata keluar per hari, dan perkiraan kategori terbaru. Rumus final dari Fahri, target 5 Des. Sampai rumus final ada, backend memakai rumus sementara: titik pesan ulang = rata rata terjual per hari 30 hari terakhir x lead time + batas minimum.
+        Tidak memanggil layanan model saat dibuka, jadi tidak ikut lambat kalau layanan model tidur. Perkiraan diambil dari hasil terakhir yang tersimpan.
+      x-access: owner
+      parameters:
+        - { name: category_id, in: query, schema: { type: integer } }
+        - name: only_needed
+          in: query
+          description: true = hanya ukuran yang perlu dipesan sekarang
+          schema: { type: boolean, default: true }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data:
+                  - variant_id: 42
+                    product_id: 12
+                    product_name: Kemeja Katun Parang Biru
+                    size_label: XL
+                    source: supplier
+                    supplier: { id: 3, name: Supplier A }
+                    stock: 1
+                    min_stock: 2
+                    lead_time_days: 7
+                    avg_daily_sold: 0.9
+                    reorder_point: 9
+                    suggested_qty: 14
+                    basis: forecast
+                    reason: Stok 1, di bawah titik pesan ulang 9. Perkiraan Desember naik, cukup untuk sekitar 1 hari.
+                    forecast: { month: '2026-12', category_qty: 120, source: model, generated_at: '2026-11-24T01:00:00Z' }
+                meta: { formula_version: sementara, forecast_updated_at: '2026-11-24T01:00:00Z' }
+
+  /forecasts:
+    get:
+      tags: [Pesan Ulang]
+      summary: Perkiraan terakhir per kategori per bulan
+      x-access: owner
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data:
+                  - { category_code: kemeja_katun, month: '2026-12', predicted_qty: 120, source: model, model_version: lgbm-v1, created_at: '2026-11-24T01:00:00Z' }
+
+  /forecasts/refresh:
+    post:
+      tags: [Pesan Ulang]
+      summary: Minta perkiraan baru ke layanan model
+      description: Backend memanggil POST /predict di layanan FastAPI, menyimpan hasil, dan mencatat riwayat inferensi. Kalau layanan model gagal atau lewat 20 detik, backend memakai baseline dan tetap mengembalikan 200 dengan warning.
+      x-access: owner
+      requestBody:
+        content:
+          application/json:
+            example: { horizon_months: 2 }
+      responses:
+        '200':
+          description: Perkiraan tersimpan
+          content:
+            application/json:
+              examples:
+                model:
+                  summary: Layanan model berhasil
+                  value:
+                    data:
+                      source: model
+                      model_version: lgbm-v1
+                      forecasts:
+                        - { category_code: kemeja_katun, month: '2026-12', predicted_qty: 120 }
+                baseline:
+                  summary: Layanan model gagal, pakai baseline
+                  value:
+                    data:
+                      source: baseline
+                      warning: Layanan perkiraan sedang tidak tersedia. Saran memakai rata rata penjualan.
+                      forecasts:
+                        - { category_code: kemeja_katun, month: '2026-12', predicted_qty: 95 }
+
+  /message-drafts:
+    post:
+      tags: [Draf Pesan]
+      summary: Buat draf pesan ke supplier atau permintaan produksi
+      description: |
+        Backend memanggil POST /draft-message di layanan FastAPI. Yang dikirim hanya nama produk, ukuran, dan jumlah. Kalau layanan AI gagal, lambat lebih dari 10 detik, atau kuota habis, backend membuat draf dari templat dan tetap mengembalikan 201 dengan warning. Draf tidak dikirim otomatis, pengguna menyalin ke WhatsApp.
+      x-access: owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target, items]
+              properties:
+                target: { type: string, enum: [supplier, production] }
+                supplier_id: { type: [integer, 'null'], description: Wajib kosong kalau target production }
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 30
+                  items:
+                    type: object
+                    required: [variant_id, quantity]
+                    properties:
+                      variant_id: { type: integer }
+                      quantity: { type: integer, minimum: 1, maximum: 9999 }
+            example:
+              target: supplier
+              supplier_id: 3
+              items:
+                - { variant_id: 42, quantity: 14 }
+                - { variant_id: 43, quantity: 10 }
+      responses:
+        '201':
+          description: Draf dibuat dan disimpan di riwayat
+          content:
+            application/json:
+              examples:
+                gemini:
+                  summary: Dari layanan AI
+                  value:
+                    data:
+                      id: 17
+                      source: gemini
+                      content: "Halo, saya mau pesan lagi:\n- Kemeja Katun Parang Biru XL 14 pcs\n- Kemeja Katun Parang Biru XXL 10 pcs\nKira kira bisa siap kapan? Terima kasih."
+                      created_at: '2026-11-24T05:10:00Z'
+                template:
+                  summary: Layanan AI gagal, pakai templat
+                  value:
+                    data:
+                      id: 18
+                      source: template
+                      warning: Layanan AI sedang tidak tersedia. Draf dibuat dari templat.
+                      content: "Halo, mau pesan:\n- Kemeja Katun Parang Biru XL: 14 pcs\n- Kemeja Katun Parang Biru XXL: 10 pcs\nTerima kasih."
+                      created_at: '2026-11-24T05:10:00Z'
+        '400': { $ref: '#/components/responses/ValidationError' }
+    get:
+      tags: [Draf Pesan]
+      summary: Riwayat draf pesan
+      x-access: owner
+      parameters:
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data:
+                  - { id: 17, target: supplier, supplier: { id: 3, name: Supplier A }, source: gemini, item_count: 2, content: "Halo, saya mau pesan lagi: ...", created_by: Pemilik Toko, created_at: '2026-11-24T05:10:00Z' }
+                meta: { page: 1, limit: 20, total: 1 }
+
+  /ai/status:
+    get:
+      tags: [Sistem]
+      summary: Cek dan bangunkan layanan model
+      description: Dipanggil frontend saat halaman login dibuka. Backend mengirim GET /health ke layanan FastAPI tanpa menunggu lebih dari 3 detik, supaya layanan di Render mulai bangun sebelum dibutuhkan.
+      x-access: public
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data: { model_service: waking, checked_at: '2026-11-24T05:00:00Z' }
+
+  /health:
+    get:
+      tags: [Sistem]
+      summary: Cek backend dan database
+      x-access: public
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data: { status: ok, database: ok, time: '2026-11-24T05:00:00Z' }
+        '503':
+          description: Database tidak bisa dihubungi
+          content:
+            application/json:
+              example:
+                error: { code: SERVICE_UNAVAILABLE, message: Server sedang bermasalah. Coba lagi beberapa saat. }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+
+  schemas:
+    VariantCreate:
+      type: object
+      required: [size_label]
+      properties:
+        size_label: { type: string, maxLength: 20, example: XL }
+        initial_stock: { type: integer, minimum: 0, default: 0 }
+        min_stock: { type: integer, minimum: 0, default: 2 }
+        location: { type: [string, 'null'], maxLength: 60 }
+    ProductCreate:
+      type: object
+      required: [category_id, name, source, variants]
+      properties:
+        category_id: { type: integer }
+        name: { type: string, maxLength: 100, description: Motif atau warna jadi bagian nama }
+        source: { type: string, enum: [own_production, supplier] }
+        supplier_id: { type: [integer, 'null'], description: Wajib kosong kalau source own_production }
+        lead_time_days: { type: integer, minimum: 0, maximum: 180, default: 7 }
+        photo_url: { type: [string, 'null'], format: uri }
+        notes: { type: [string, 'null'] }
+        variants:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items: { $ref: '#/components/schemas/VariantCreate' }
+    MovementCreate:
+      type: object
+      required: [direction, reason, items]
+      properties:
+        direction: { type: string, enum: [in, out] }
+        reason:
+          type: string
+          enum: [from_supplier, from_production, customer_return, other_in, sold_store, sold_tiktok, sold_order, damaged, other_out]
+        note: { type: [string, 'null'], maxLength: 200 }
+        batch_id: { type: string, format: uuid, description: Opsional. UUID v4 dari frontend untuk mencegah catatan ganda. }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            required: [variant_id, quantity]
+            properties:
+              variant_id: { type: integer }
+              quantity: { type: integer, minimum: 1, maximum: 9999 }
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [VALIDATION_ERROR, INVALID_CREDENTIALS, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, CONFLICT, INSUFFICIENT_STOCK, HAS_STOCK, NOT_REVERSIBLE, RATE_LIMITED, INTERNAL_ERROR, SERVICE_UNAVAILABLE]
+            message: { type: string }
+            details: { type: array, items: { type: object } }
+
+  responses:
+    ValidationError:
+      description: Input tidak valid
+      content:
+        application/json:
+          example:
+            error:
+              code: VALIDATION_ERROR
+              message: Ada isian yang belum benar.
+              details:
+                - { field: 'items[0].quantity', message: Jumlah minimal 1. }
+    Unauthorized:
+      description: Token tidak ada, salah, atau kedaluwarsa
+      content:
+        application/json:
+          example:
+            error: { code: UNAUTHORIZED, message: Sesi berakhir. Silakan masuk lagi. }
+    Forbidden:
+      description: Peran tidak punya akses
+      content:
+        application/json:
+          example:
+            error: { code: FORBIDDEN, message: Fitur ini hanya untuk pemilik. }
+    NotFound:
+      description: Data tidak ditemukan
+      content:
+        application/json:
+          example:
+            error: { code: NOT_FOUND, message: Data tidak ditemukan. }
+    RateLimited:
+      description: Terlalu banyak percobaan
+      content:
+        application/json:
+          example:
+            error: { code: RATE_LIMITED, message: Terlalu banyak percobaan. Coba lagi 15 menit lagi. }
