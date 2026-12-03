@@ -1,11 +1,10 @@
 import { Router } from 'express';
 import bcrypt from 'bcrypt';
 import Joi from 'joi';
-import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
 import { query } from '../db.js';
 import { AppError } from '../errors.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, signToken } from '../middleware/auth.js';
 import { check } from '../validate.js';
 
 const router = Router();
@@ -48,10 +47,7 @@ router.post('/auth/login', async (req, res) => {
   }
 
   const expiresAt = new Date(Date.now() + config.jwtExpiresDays * 24 * 60 * 60 * 1000);
-  const token = jwt.sign({ sub: user.id, role: user.role }, config.jwtSecret, {
-    algorithm: 'HS256',
-    expiresIn: `${config.jwtExpiresDays}d`,
-  });
+  const token = signToken(user);
 
   res.json({
     data: {

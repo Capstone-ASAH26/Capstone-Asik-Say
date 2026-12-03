@@ -1,7 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import jwt from 'jsonwebtoken';
 import pg from 'pg';
 
 // tes mengosongkan database, jadi hanya boleh ke database lokal
@@ -29,7 +28,7 @@ export async function resetDatabase() {
       `INSERT INTO users (username, password_hash, full_name, role) VALUES
          ('pemilik', 'x', 'Pemilik Toko', 'owner'),
          ('karyawan', 'x', 'Karyawan Satu', 'staff')
-       RETURNING id, role`,
+       RETURNING id, role, password_hash`,
     );
     return rows;
   } finally {
@@ -40,13 +39,13 @@ export async function resetDatabase() {
 export async function startServer() {
   const { default: app } = await import('../src/app.js');
   const { pool } = await import('../src/db.js');
+  const { signToken } = await import('../src/middleware/auth.js');
   const server = await new Promise((resolve) => {
     const s = app.listen(0, () => resolve(s));
   });
   const base = `http://127.0.0.1:${server.address().port}/api/v1`;
 
-  const tokenFor = (user) =>
-    jwt.sign({ sub: user.id, role: user.role }, process.env.JWT_SECRET, { algorithm: 'HS256', expiresIn: '1h' });
+  const tokenFor = (user) => signToken(user);
 
   async function api(method, path, token, body) {
     const res = await fetch(`${base}${path}`, {
@@ -66,5 +65,5 @@ export async function startServer() {
     await pool.end();
   }
 
-  return { api, tokenFor, pool, stop };
+  return { api, base, tokenFor, pool, stop };
 }

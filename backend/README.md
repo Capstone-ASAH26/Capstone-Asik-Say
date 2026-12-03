@@ -73,6 +73,7 @@ Di PowerShell, isi dulu `$env:TEST_DATABASE_URL = "postgresql://postgres:postgre
 ## Catatan keamanan
 
 - Password disimpan sebagai hash bcrypt, tidak pernah dikirim balik lewat API.
-- Token JWT berlaku 7 hari. Akun yang dinonaktifkan langsung tertolak walaupun tokennya masih berlaku.
+- Token JWT berlaku 7 hari. Akun yang dinonaktifkan langsung tertolak walaupun tokennya masih berlaku, dan token lama tidak berlaku lagi setelah password diganti.
+- Respons API membawa header `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, dan data yang butuh login dikirim dengan `Cache-Control: no-store`.
 - Login ditolak sementara setelah 10 kali gagal dalam 15 menit dari IP yang sama.
 - Stok hanya berubah lewat catatan stok. Catatan tidak pernah diubah atau dihapus, salah input dibatalkan dengan catatan pembalik.
