@@ -36,9 +36,22 @@ Script membuat `src/openapi-spec.js` dari `../docs/openapi.yaml` supaya `/api/do
 | Master | `GET /categories`, `GET /suppliers`, `POST /suppliers`, `PATCH /suppliers/:id` |
 | Produk | `GET /products`, `POST /products`, `GET /products/:id`, `PATCH /products/:id`, `DELETE /products/:id`, `POST /products/:id/variants`, `PATCH /variants/:id`, `DELETE /variants/:id` |
 | Stok | `POST /stock-movements`, `GET /stock-movements`, `POST /stock-movements/:id/reverse` |
+| Stock opname | `POST /stock-opnames`, `GET /stock-opnames` |
+| Dashboard | `GET /dashboard/summary`, `GET /dashboard/low-stock` |
 | Sistem | `GET /health` |
 
-Belum dibuat: stock opname, dashboard, saran pesan ulang, perkiraan, draf pesan, dan `/ai/status`. Rincian request dan response ada di `/api/docs`.
+Belum dibuat: `/dashboard/sales`, saran pesan ulang, perkiraan, draf pesan, dan `/ai/status`. Rincian request dan response ada di `/api/docs`.
+
+## Tes
+
+Tes memakai database PostgreSQL lokal yang dikosongkan setiap kali jalan, jadi jangan diarahkan ke Neon. Tes menolak alamat selain localhost.
+
+```bash
+docker run -d --name stok-test -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=stok_test -p 127.0.0.1:5433:5432 postgres:17-alpine
+TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5433/stok_test npm test
+```
+
+Di PowerShell, isi dulu `$env:TEST_DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:5433/stok_test"` lalu `npm test`.
 
 ## Struktur
 
@@ -51,6 +64,7 @@ Belum dibuat: stock opname, dashboard, saran pesan ulang, perkiraan, draf pesan,
 | `src/middleware/error.js` | Format error `{ error: { code, message, details } }` |
 | `src/validate.js` | Validasi input dengan Joi, pesan Bahasa Indonesia |
 | `src/stock.js` | Ubah stok dan catat ke `stock_movements` dalam satu transaksi |
+| `tests/` | Tes endpoint dengan `node:test` |
 | `db/schema.sql`, `db/seed.sql` | Skema dan data awal |
 | `scripts/migrate.js` | Menjalankan skema dan seed ke Neon |
 | `scripts/create-user.js` | Membuat akun atau mengganti password dari terminal |
