@@ -1,7 +1,4 @@
 {
-  "functions": {
-    "src/app.js": {
-      "includeFiles": "openapi.yaml"
-    }
-  }
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "express"
 }

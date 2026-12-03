@@ -15,11 +15,10 @@ info:
 
     Waktu dikirim dalam ISO 8601 UTC, frontend menampilkan dalam WIB. ID berupa angka bulat.
 servers:
-  - url: https://{backend}.vercel.app/api/v1
-    variables:
-      backend:
-        default: nama-project-backend
-  - url: http://localhost:3000/api/v1
+  - url: https://asiksay-stok-api.vercel.app/api/v1
+    description: Production
+  - url: http://localhost:4000/api/v1
+    description: Lokal
 tags:
   - name: Auth
   - name: Pengguna

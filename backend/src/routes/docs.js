@@ -10,10 +10,26 @@ const candidates = [
   new URL('../../../docs/openapi.yaml', import.meta.url),
 ].map((url) => fileURLToPath(url));
 
-const specPath = candidates.find((path) => existsSync(path));
-const spec = specPath ? YAML.parse(readFileSync(specPath, 'utf8')) : null;
+let cachedSpec;
 
-router.get('/openapi.json', (req, res) => {
+// lokal baca docs/openapi.yaml, di Vercel pakai src/openapi-spec.js hasil script deploy
+async function loadSpec() {
+  if (cachedSpec !== undefined) return cachedSpec;
+  const specPath = candidates.find((path) => existsSync(path));
+  if (specPath) {
+    cachedSpec = YAML.parse(readFileSync(specPath, 'utf8'));
+  } else {
+    try {
+      cachedSpec = YAML.parse((await import('../openapi-spec.js')).default);
+    } catch {
+      cachedSpec = null;
+    }
+  }
+  return cachedSpec;
+}
+
+router.get('/openapi.json', async (req, res) => {
+  const spec = await loadSpec();
   if (!spec) {
     return res.status(404).json({
       error: { code: 'NOT_FOUND', message: 'File openapi.yaml tidak ditemukan.' },

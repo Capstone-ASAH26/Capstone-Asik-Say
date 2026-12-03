@@ -19,14 +19,13 @@ File `.env` tidak boleh masuk repo.
 
 ## Deploy ke Vercel
 
-Deploy lewat Vercel CLI dari folder `backend`. Env yang diisi di Vercel: `DATABASE_URL` (pooled), `JWT_SECRET`, `CORS_ORIGIN`.
+Deploy lewat Vercel CLI dari folder `backend`, project `asiksay-stok-api`, URL production `https://asiksay-stok-api.vercel.app`. Env di Vercel: `DATABASE_URL` (pooled), `JWT_SECRET`, `CORS_ORIGIN`.
 
-```bash
-cp ../docs/openapi.yaml openapi.yaml
-vercel deploy --prod
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy-vercel.ps1
 ```
 
-`openapi.yaml` disalin dulu supaya `/api/docs` jalan, salinannya tidak masuk repo.
+Script membuat `src/openapi-spec.js` dari `../docs/openapi.yaml` supaya `/api/docs` jalan di Vercel (file itu tidak masuk repo), mengisi env dari `.env` tanpa menampilkan nilainya, lalu deploy production.
 
 ## Yang sudah jalan
 

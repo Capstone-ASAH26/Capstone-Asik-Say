@@ -19,3 +19,4 @@ __pycache__/
 
 # salinan docs/openapi.yaml untuk deploy
 backend/openapi.yaml
+backend/src/openapi-spec.js
