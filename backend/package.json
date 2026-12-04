@@ -10,7 +10,8 @@
     "dev": "node --watch --env-file=.env local.js",
     "start": "node --env-file-if-exists=.env local.js",
     "db:migrate": "node --env-file=.env scripts/migrate.js",
-    "user:create": "node --env-file=.env scripts/create-user.js"
+    "user:create": "node --env-file=.env scripts/create-user.js",
+    "seed:demo": "node --env-file=.env scripts/seed-demo.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
