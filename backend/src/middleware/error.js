@@ -37,6 +37,12 @@ export function errorHandler(err, req, res, next) {
     });
   }
 
+  // error lain dari express.json, misalnya isi terlalu besar
+  if (err.expose && err.status >= 400 && err.status < 500) {
+    const message = err.status === 413 ? 'Isi request terlalu besar.' : 'Isi request tidak bisa dibaca.';
+    return res.status(err.status).json({ error: { code: 'VALIDATION_ERROR', message } });
+  }
+
   const pgError = CONSTRAINT_ERRORS[err.constraint] || PG_ERRORS[err.code];
   if (pgError) {
     const [status, code, message] = pgError;

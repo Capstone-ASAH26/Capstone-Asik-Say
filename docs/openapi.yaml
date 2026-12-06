@@ -5,8 +5,8 @@ info:
   description: |
     Draf kontrak REST API backend Express. Status: draf 27 Nov 2026, disahkan paling lambat 29 Nov.
 
-    Sudah jalan di backend per 27 Nov: Auth, Pengguna, Master, Produk, Stok, dan `/health`.
-    Belum dibuat: Stock Opname, Dashboard, Pesan Ulang, Draf Pesan, dan `/ai/status`.
+    Sudah jalan di backend per 3 Des: Auth, Pengguna, Master, Produk, Stok, Stock Opname, `/dashboard/summary`, `/dashboard/low-stock`, dan `/health`.
+    Belum dibuat: `/dashboard/sales`, Pesan Ulang, Draf Pesan, dan `/ai/status`.
 
     Semua endpoint di bawah `/api/v1`. Selain `/auth/login`, `/health`, dan `/ai/status`, request wajib membawa header `Authorization: Bearer <token>`.
 
@@ -530,7 +530,10 @@ paths:
     post:
       tags: [Stock Opname]
       summary: Simpan hasil hitung fisik
-      description: Untuk tiap ukuran yang hasil hitungnya beda dari stok di aplikasi, dibuat catatan penyesuaian. Ukuran yang sama tidak dibuatkan catatan.
+      description: |
+        Untuk tiap ukuran yang hasil hitungnya beda dari stok di aplikasi, stok diganti dengan hasil hitung dan dibuat catatan stok `type: opname`, `reason: opname_adjustment`. Ukuran yang sama tidak dibuatkan catatan.
+        Semua item disimpan bersama atau gagal bersama. Ukuran yang tidak ada atau sudah dinonaktifkan ditolak lewat `details`.
+        Catatan opname tidak bisa dibatalkan lewat `/stock-movements/{id}/reverse`. Kalau hitungan salah, lakukan stock opname lagi.
       x-access: owner
       requestBody:
         required: true
@@ -550,7 +553,7 @@ paths:
                     required: [variant_id, counted_stock]
                     properties:
                       variant_id: { type: integer }
-                      counted_stock: { type: integer, minimum: 0 }
+                      counted_stock: { type: integer, minimum: 0, maximum: 99999 }
             example:
               note: Hitung rak kemeja
               items:
@@ -564,11 +567,14 @@ paths:
               example:
                 data:
                   id: 5
+                  note: Hitung rak kemeja
                   item_count: 2
                   diff_count: 1
                   adjustments:
                     - { variant_id: 42, size_label: XL, product_name: Kemeja Katun Parang Biru, stock_before: 1, counted_stock: 2, quantity_change: 1 }
                   created_at: '2026-11-24T05:00:00Z'
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
     get:
       tags: [Stock Opname]
       summary: Riwayat stock opname
@@ -585,11 +591,16 @@ paths:
                 data:
                   - { id: 5, note: Hitung rak kemeja, item_count: 2, diff_count: 1, created_by: Pemilik Toko, created_at: '2026-11-24T05:00:00Z' }
                 meta: { page: 1, limit: 20, total: 1 }
+        '403': { $ref: '#/components/responses/Forbidden' }
 
   /dashboard/summary:
     get:
       tags: [Dashboard]
       summary: Ringkasan stok untuk halaman utama
+      description: |
+        Hanya produk dan ukuran yang aktif. `out_of_stock_count` dan `low_stock_count` dihitung per ukuran: habis kalau stok 0, menipis kalau stok di bawah batas minimum.
+        `today` dan `units_sold_last_30_days` dihitung dalam WIB dari catatan masuk dan keluar, catatan yang sudah dibatalkan tidak dihitung. Stok awal dan stock opname tidak termasuk.
+        `units_sold_last_30_days` hanya alasan sold_store, sold_tiktok, sold_order, untuk hari ini dan 29 hari sebelumnya. `last_movement_at` null kalau belum ada catatan.
       x-access: owner, staff
       responses:
         '200':
@@ -614,7 +625,7 @@ paths:
       description: Urut dari habis, lalu sisa stok paling sedikit dibanding batas minimum.
       x-access: owner, staff
       parameters:
-        - { name: limit, in: query, schema: { type: integer, default: 20, maximum: 100 } }
+        - { name: limit, in: query, schema: { type: integer, default: 20, minimum: 1, maximum: 100 } }
       responses:
         '200':
           description: OK
@@ -624,6 +635,7 @@ paths:
                 data:
                   - { variant_id: 43, product_id: 12, product_name: Kemeja Katun Parang Biru, size_label: XXL, stock: 0, min_stock: 2, status: out, location: null }
                   - { variant_id: 42, product_id: 12, product_name: Kemeja Katun Parang Biru, size_label: XL, stock: 1, min_stock: 2, status: low, location: Toko belakang }
+        '400': { $ref: '#/components/responses/ValidationError' }
 
   /dashboard/sales:
     get:
