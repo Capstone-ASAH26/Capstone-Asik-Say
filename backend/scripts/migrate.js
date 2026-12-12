@@ -1,6 +1,7 @@
 import pg from 'pg';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { applyMigrations } from './migrations.js';
 
 const url = process.env.DATABASE_URL_DIRECT || process.env.DATABASE_URL;
 if (!url) {
@@ -24,6 +25,7 @@ try {
   }
 
   await client.query(read('seed.sql'));
+  await applyMigrations(client, console.log);
   const { rows: count } = await client.query('SELECT count(*)::int AS total FROM categories');
   console.log(`Seed selesai. Jumlah kategori: ${count[0].total}`);
 } catch (err) {

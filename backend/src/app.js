@@ -6,11 +6,13 @@ import { errorHandler, notFoundHandler } from './middleware/error.js';
 import authRouter from './routes/auth.js';
 import dashboardRouter from './routes/dashboard.js';
 import docsRouter from './routes/docs.js';
+import forecastsRouter from './routes/forecasts.js';
 import healthRouter from './routes/health.js';
 import masterRouter from './routes/master.js';
 import movementsRouter from './routes/movements.js';
 import opnamesRouter from './routes/opnames.js';
 import productsRouter from './routes/products.js';
+import reorderRouter from './routes/reorder.js';
 import usersRouter from './routes/users.js';
 
 const app = express();
@@ -46,6 +48,8 @@ api.use(productsRouter);
 api.use(movementsRouter);
 api.use(opnamesRouter);
 api.use(dashboardRouter);
+api.use(reorderRouter);
+api.use(forecastsRouter);
 api.use('/users', requireOwner, usersRouter);
 app.use('/api/v1', api);
 
