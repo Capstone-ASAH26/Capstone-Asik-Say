@@ -1,16 +1,16 @@
 openapi: 3.1.0
 info:
   title: API Stok per Ukuran, Capstone A26-CS231
-  version: 0.2.0-draft
+  version: 0.3.0
   description: |
-    Draf kontrak REST API backend Express. Status: draf 27 Nov 2026, disahkan paling lambat 29 Nov.
+    Kontrak REST API backend Express.
 
-    Sudah jalan di backend per 3 Des: Auth, Pengguna, Master, Produk, Stok, Stock Opname, `/dashboard/summary`, `/dashboard/low-stock`, dan `/health`.
-    Belum dibuat: `/dashboard/sales`, Pesan Ulang, Draf Pesan, dan `/ai/status`.
+    Sudah jalan: Auth, Pengguna, Master, Produk, Stok, Stock Opname, Dashboard, `/reorder-suggestions`, `/reorder-params`, `/size-proportions`, `/forecasts`, dan `/health`.
+    Menunggu layanan FastAPI tim AI: `/forecasts/refresh`, Draf Pesan, dan `/ai/status`.
 
     Semua endpoint di bawah `/api/v1`. Selain `/auth/login`, `/health`, dan `/ai/status`, request wajib membawa header `Authorization: Bearer <token>`.
 
-    Format sukses: `{ "data": ..., "meta": ... }`. `meta` hanya ada di daftar yang memakai halaman.
+    Format sukses: `{ "data": ..., "meta": ... }`. `meta` berisi info halaman atau keterangan data, dan tidak selalu ada.
     Format gagal: `{ "error": { "code": "...", "message": "...", "details": [...] } }`. `message` siap ditampilkan ke pengguna dalam Bahasa Indonesia.
 
     Waktu dikirim dalam ISO 8601 UTC, frontend menampilkan dalam WIB. ID berupa angka bulat.
@@ -641,7 +641,9 @@ paths:
     get:
       tags: [Dashboard]
       summary: Jumlah terjual per kategori per bulan dari catatan aplikasi
-      description: Bahan grafik dashboard dan data tambahan untuk tim Data Science. Hanya menghitung catatan keluar dengan alasan sold_store, sold_tiktok, sold_order, dikurangi pembatalannya.
+      description: |
+        Bahan grafik dashboard dan data tambahan untuk tim Data Science. Hanya menghitung catatan keluar dengan alasan sold_store, sold_tiktok, sold_order, dikurangi pembatalannya.
+        Bulan dihitung dalam WIB, mulai awal bulan `months - 1` bulan lalu sampai sekarang. Baris hanya muncul untuk bulan dan kategori yang ada penjualannya.
       x-access: owner
       parameters:
         - { name: months, in: query, schema: { type: integer, default: 6, minimum: 1, maximum: 24 } }
@@ -653,22 +655,31 @@ paths:
             application/json:
               example:
                 data:
-                  - { month: '2026-11', category_code: kemeja_katun, category_name: Kemeja Katun, units_sold: 86, by_size: { M: 20, L: 18, XL: 27, XXL: 21 } }
+                  - { month: '2026-11', category_id: 1, category_code: kemeja_katun, category_name: Kemeja Katun, units_sold: 86, by_size: { L: 18, M: 20, XL: 27, XXL: 21 } }
+                meta: { months: 6, total_units: 86 }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
 
   /reorder-suggestions:
     get:
       tags: [Pesan Ulang]
-      summary: Saran pesan ulang per ukuran
+      summary: Saran pesan atau produksi ulang per kategori, dibagi per ukuran
       description: |
-        Dihitung di backend dari stok, batas minimum, lead time, rata rata keluar per hari, dan perkiraan kategori terbaru. Rumus final dari Fahri, target 5 Des. Sampai rumus final ada, backend memakai rumus sementara: titik pesan ulang = rata rata terjual per hari 30 hari terakhir x lead time + batas minimum.
-        Tidak memanggil layanan model saat dibuka, jadi tidak ikut lambat kalau layanan model tidur. Perkiraan diambil dari hasil terakhir yang tersimpan.
+        Rumus mengikuti notebook Data Science 4 Des 2026. Parameter masih ASUMSI dan proporsi ukuran SINTETIS sampai dikonfirmasi owner, keduanya disimpan di database dan bisa diubah tanpa ganti kode.
+
+        - `d` rata rata terjual per hari buka = terjual di bulan acuan / hari buka bulan itu, dari rekap penjualan (`reference.daily_avg_source = sales_recap`). Kalau rekap bulan itu tidak ada, pakai penjualan 30 hari terakhir di aplikasi / 30 (`movement_history`). Kalau dua duanya kosong, `d = 0` (`none`).
+        - Safety stock `SS = z x akar(d x L)`, batas stok kritis `ROP = d x L + SS`, batas minimum = pembulatan ke atas ROP atau `min_stock_override` dari pemilik.
+        - Status `low` kalau stok kategori di bawah batas minimum, selain itu `safe`.
+        - Target `T = max(d x (L + R) + SS, batas minimum)`, kebutuhan = pembulatan ke atas `T - stok`, hanya kalau `low`.
+        - Supplier: dibulatkan ke atas ke kelipatan `min_order_qty`. Produksi sendiri: dibatasi `weekly_capacity x ceil(L / 7)`, sisanya di `carry_over_qty`.
+        - `per_size` membagi saran dan batas minimum ke ukuran dengan proporsi kelompok (pria atau wanita), metode sisa terbesar. 6XL sampai 8XL ukuran pesanan, saran 0. Aksesoris memakai satu baris `All Size`.
+
+        Stok kategori = jumlah stok semua ukuran aktif dari produk aktif di kategori itu. Kategori tanpa parameter (daster, gamis, sprei) tampil dengan `params: null` dan tanpa saran; status per ukurannya tetap dari batas minimum per ukuran di `/products`.
       x-access: owner
       parameters:
+        - { name: month, in: query, description: Bulan acuan 1 sampai 12, bawaannya bulan ini dalam WIB, schema: { type: integer, minimum: 1, maximum: 12 } }
         - { name: category_id, in: query, schema: { type: integer } }
-        - name: only_needed
-          in: query
-          description: true = hanya ukuran yang perlu dipesan sekarang
-          schema: { type: boolean, default: true }
+        - { name: only_low, in: query, description: true = hanya kategori yang hampir habis, schema: { type: boolean, default: false } }
       responses:
         '200':
           description: OK
@@ -676,28 +687,136 @@ paths:
             application/json:
               example:
                 data:
-                  - variant_id: 42
-                    product_id: 12
-                    product_name: Kemeja Katun Parang Biru
-                    size_label: XL
-                    source: supplier
-                    supplier: { id: 3, name: Supplier A }
-                    stock: 1
-                    min_stock: 2
-                    lead_time_days: 7
-                    avg_daily_sold: 0.9
-                    reorder_point: 9
-                    suggested_qty: 14
-                    basis: forecast
-                    reason: Stok 1, di bawah titik pesan ulang 9. Perkiraan Desember naik, cukup untuk sekitar 1 hari.
-                    forecast: { month: '2026-12', category_qty: 120, source: model, generated_at: '2026-11-24T01:00:00Z' }
-                meta: { formula_version: sementara, forecast_updated_at: '2026-11-24T01:00:00Z' }
+                  - category: { id: 3, code: hem_katun, name: Hem Katun, size_group: pria }
+                    products:
+                      - { id: 12, name: Hem Katun Truntum, total_stock: 40 }
+                    params: { source: own_production, lead_time_days: 7, review_period_days: 7, service_z: 1.65, min_order_qty: 0, weekly_capacity: 100, min_stock_override: null, is_assumption: true }
+                    reference: { month: 7, year: 2025, daily_avg_source: sales_recap, units_sold: 400, days: 31 }
+                    daily_avg: 12.9
+                    safety_stock: 15.7
+                    reorder_point: 106
+                    min_stock: 107
+                    target_stock: 196.3
+                    stock: 40
+                    status: low
+                    need_qty: 157
+                    suggested_qty: 100
+                    rounded_to_moq: false
+                    production_capacity: 100
+                    carry_over_qty: 57
+                    note: melebihi kapasitas 100 pcs; sisa 57 pcs untuk produksi berikutnya
+                    per_size:
+                      - { size_label: S, is_order_only: false, stock: 2, suggested_qty: 4, suggested_min_stock: 4 }
+                      - { size_label: M, is_order_only: false, stock: 6, suggested_qty: 10, suggested_min_stock: 11 }
+                      - { size_label: L, is_order_only: false, stock: 9, suggested_qty: 17, suggested_min_stock: 19 }
+                      - { size_label: XL, is_order_only: false, stock: 12, suggested_qty: 29, suggested_min_stock: 31 }
+                      - { size_label: XXL, is_order_only: false, stock: 8, suggested_qty: 24, suggested_min_stock: 25 }
+                      - { size_label: 3XL, is_order_only: false, stock: 3, suggested_qty: 9, suggested_min_stock: 10 }
+                      - { size_label: 4XL, is_order_only: false, stock: 0, suggested_qty: 4, suggested_min_stock: 4 }
+                      - { size_label: 5XL, is_order_only: false, stock: 0, suggested_qty: 3, suggested_min_stock: 3 }
+                      - { size_label: 6XL, is_order_only: true, stock: 0, suggested_qty: 0, suggested_min_stock: 0 }
+                      - { size_label: 7XL, is_order_only: true, stock: 0, suggested_qty: 0, suggested_min_stock: 0 }
+                      - { size_label: 8XL, is_order_only: true, stock: 0, suggested_qty: 0, suggested_min_stock: 0 }
+                    unmatched_sizes: []
+                  - category: { id: 11, code: gamis, name: Gamis, size_group: wanita }
+                    products: []
+                    params: null
+                    reference: null
+                    stock: 0
+                    status: null
+                    suggested_qty: null
+                    note: Belum ada parameter dan data penjualan. Pakai batas minimum per ukuran.
+                    per_size: []
+                meta: { month: 7, data_label: Parameter ASUMSI; proporsi ukuran SINTETIS }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /reorder-params:
+    get:
+      tags: [Pesan Ulang]
+      summary: Parameter rumus pesan ulang per kategori
+      description: '`params` null untuk kategori yang belum punya parameter. `is_assumption` true selama angkanya masih asumsi tim.'
+      x-access: owner
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data:
+                  - category: { id: 5, code: tunik_katun, name: Tunik Katun, size_group: wanita }
+                    params: { source: supplier, lead_time_days: 14, review_period_days: 7, service_z: 1.65, min_order_qty: 20, weekly_capacity: null, min_stock_override: null, is_assumption: true, updated_at: '2026-12-12T03:00:00Z' }
+                  - category: { id: 12, code: sprei, name: Sprei, size_group: null }
+                    params: null
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /reorder-params/{categoryId}:
+    put:
+      tags: [Pesan Ulang]
+      summary: Isi atau ubah parameter satu kategori
+      description: Setelah diubah pemilik, `is_assumption` jadi false. `weekly_capacity` wajib untuk produksi sendiri dan diabaikan untuk supplier. `min_stock_override` null berarti batas minimum dihitung dari rumus.
+      x-access: owner
+      parameters:
+        - { name: categoryId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source, lead_time_days]
+              additionalProperties: false
+              properties:
+                source: { type: string, enum: [own_production, supplier] }
+                lead_time_days: { type: integer, minimum: 1, maximum: 180 }
+                review_period_days: { type: integer, minimum: 1, maximum: 90, default: 7 }
+                service_z: { type: number, minimum: 0, maximum: 4, default: 1.65 }
+                min_order_qty: { type: integer, minimum: 0, maximum: 10000, default: 0 }
+                weekly_capacity: { type: [integer, 'null'], minimum: 1, maximum: 100000 }
+                min_stock_override: { type: [integer, 'null'], minimum: 0, maximum: 100000 }
+            example: { source: own_production, lead_time_days: 7, weekly_capacity: 120, min_stock_override: null }
+      responses:
+        '200':
+          description: Tersimpan
+          content:
+            application/json:
+              example:
+                data: { category_id: 3, source: own_production, lead_time_days: 7, review_period_days: 7, service_z: 1.65, min_order_qty: 0, weekly_capacity: 120, min_stock_override: null, is_assumption: false, updated_at: '2026-12-12T03:00:00Z' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /size-proportions:
+    get:
+      tags: [Pesan Ulang]
+      summary: Proporsi ukuran yang dipakai membagi saran
+      x-access: owner
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              example:
+                data:
+                  - size_group: pria
+                    sizes:
+                      - { size_label: S, share: 0.04, is_order_only: false }
+                      - { size_label: XL, share: 0.28, is_order_only: false }
+                      - { size_label: 6XL, share: 0.01, is_order_only: true }
+                meta: { data_label: Proporsi ukuran SINTETIS }
+        '403': { $ref: '#/components/responses/Forbidden' }
 
   /forecasts:
     get:
       tags: [Pesan Ulang]
-      summary: Perkiraan terakhir per kategori per bulan
+      summary: Perkiraan permintaan per kategori untuk satu bulan
+      description: |
+        Hasil model AI dipakai kalau sudah tersimpan untuk bulan itu (`source: model`). Kalau belum, baseline (`source: baseline`): penjualan bulan yang sama tahun sebelumnya dari rekap (`method: same_month_last_year`), atau penjualan 30 hari terakhir di aplikasi disetarakan ke jumlah hari bulan itu (`method: last_30_days`). Kalau tidak ada data, `predicted_qty` null.
       x-access: owner
+      parameters:
+        - { name: year, in: query, description: Bawaannya tahun ini dalam WIB, schema: { type: integer, minimum: 2020, maximum: 2100 } }
+        - { name: month, in: query, description: Bawaannya bulan ini dalam WIB, schema: { type: integer, minimum: 1, maximum: 12 } }
       responses:
         '200':
           description: OK
@@ -705,7 +824,20 @@ paths:
             application/json:
               example:
                 data:
-                  - { category_code: kemeja_katun, month: '2026-12', predicted_qty: 120, source: model, model_version: lgbm-v1, created_at: '2026-11-24T01:00:00Z' }
+                  - category_id: 1
+                    category_code: kemeja_katun
+                    category_name: Kemeja Katun
+                    has_forecast: true
+                    month: '2026-12'
+                    predicted_qty: 120
+                    source: baseline
+                    method: same_month_last_year
+                    model_version: null
+                    created_at: null
+                    reference: { last_year: 2025, last_year_qty: 120, last_30_days_qty: 0 }
+                meta: { month: '2026-12' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '403': { $ref: '#/components/responses/Forbidden' }
 
   /forecasts/refresh:
     post:
