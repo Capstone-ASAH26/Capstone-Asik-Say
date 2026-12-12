@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import Joi from 'joi';
 import { query } from '../db.js';
+import { requireOwner } from '../middleware/auth.js';
+import { SOLD_NOT_REVERSED } from '../sales.js';
 import { statusSql } from '../stock.js';
 import { check } from '../validate.js';
 
@@ -8,6 +10,11 @@ const router = Router();
 
 const lowStockQuery = Joi.object({
   limit: Joi.number().integer().min(1).max(100).default(20).label('Jumlah'),
+});
+
+const salesQuery = Joi.object({
+  months: Joi.number().integer().min(1).max(24).default(6).label('Jumlah bulan'),
+  category_id: Joi.number().integer().min(1).label('Kategori'),
 });
 
 // awal hari ini dan awal 30 hari terakhir, dihitung dalam WIB
@@ -71,6 +78,38 @@ router.get('/dashboard/low-stock', async (req, res) => {
   );
 
   res.json({ data: rows });
+});
+
+router.get('/dashboard/sales', requireOwner, async (req, res) => {
+  const { months, category_id: categoryId } = check(salesQuery, req.query);
+
+  // per bulan WIB per kategori per ukuran, mulai awal bulan (months - 1) bulan lalu
+  const { rows } = await query(
+    `WITH sold AS (
+       SELECT to_char(m.created_at AT TIME ZONE 'Asia/Jakarta', 'YYYY-MM') AS month,
+              c.id AS category_id, c.code, c.name, c.sort_order, v.size_label, -m.quantity_change AS units
+       FROM stock_movements m
+       JOIN variants v ON v.id = m.variant_id
+       JOIN products p ON p.id = v.product_id
+       JOIN categories c ON c.id = p.category_id
+       WHERE ${SOLD_NOT_REVERSED}
+         AND m.created_at >= (date_trunc('month', now() AT TIME ZONE 'Asia/Jakarta') - make_interval(months => $1 - 1))
+                             AT TIME ZONE 'Asia/Jakarta'
+         AND ($2::int IS NULL OR c.id = $2)
+     ),
+     per_size AS (
+       SELECT month, category_id, code, name, sort_order, size_label, sum(units)::int AS units
+       FROM sold GROUP BY month, category_id, code, name, sort_order, size_label
+     )
+     SELECT month, category_id, code AS category_code, name AS category_name,
+            sum(units)::int AS units_sold, json_object_agg(size_label, units ORDER BY size_label) AS by_size
+     FROM per_size
+     GROUP BY month, category_id, code, name, sort_order
+     ORDER BY month, sort_order`,
+    [months, categoryId ?? null],
+  );
+
+  res.json({ data: rows, meta: { months, total_units: rows.reduce((sum, row) => sum + row.units_sold, 0) } });
 });
 
 export default router;

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { applyMigrations } from '../scripts/migrations.js';
 
 // tes mengosongkan database, jadi hanya boleh ke database lokal
 const url = process.env.TEST_DATABASE_URL;
@@ -24,6 +25,7 @@ export async function resetDatabase() {
     await client.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
     await client.query(read('schema.sql'));
     await client.query(read('seed.sql'));
+    await applyMigrations(client);
     const { rows } = await client.query(
       `INSERT INTO users (username, password_hash, full_name, role) VALUES
          ('pemilik', 'x', 'Pemilik Toko', 'owner'),
